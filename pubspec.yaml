@@ -1,0 +1,57 @@
+name: expense_app
+description: "A new Flutter project for Expense Pro - Final Master Version."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  
+  # Firebase & Auth
+  firebase_core: ^3.10.1
+  firebase_auth: ^5.4.4
+  cloud_firestore: ^5.6.2
+  google_sign_in: ^6.3.0
+  
+  # Storage & Utilities
+  shared_preferences: ^2.5.2
+  intl: ^0.19.0
+  path_provider: ^2.1.2
+  open_file: ^3.3.2
+  
+  # UI & Features
+  flutter_spinkit: ^5.2.1
+  speech_to_text: ^7.3.0
+  pdf: ^3.11.1
+  printing: ^5.13.2
+  fl_chart: ^0.66.0         
+  math_expressions: ^2.5.0  
+  image_picker: ^1.0.7      
+  local_auth: ^2.1.6
+  permission_handler: ^11.3.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+  # লোগো জেনারেটর প্যাকেজ এখানে থাকতে হবে
+  flutter_launcher_icons: ^0.13.1
+
+flutter:
+  uses-material-design: true
+
+  # ইমেজগুলো অ্যাপে দেখানোর জন্য এই অংশটি অবশ্যই আন-কমেন্ট থাকতে হবে
+  assets:
+    - assets/images/logo.png
+
+# লোগো কনফিগারেশন
+flutter_launcher_icons:
+  android: "launcher_icon"
+  ios: true
+  image_path: "assets/images/logo.png"
+  adaptive_icon_background: "#FFFFFF"
+  adaptive_icon_foreground: "assets/images/logo.png"

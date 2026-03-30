@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "673251307952",
+    "project_id": "motaleb-purchase-data",
+    "storage_bucket": "motaleb-purchase-data.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:673251307952:android:8ec1b99acb5287b5bce675",
+        "android_client_info": {
+          "package_name": "com.iphonecoverbd.expense_app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "673251307952-1bh0m5gdctg1danerbg72doefu6l6mpf.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.iphonecoverbd.expense_app",
+            "certificate_hash": "0e329e43eff8679079a4d93ea062c98e3df4c53b"
+          }
+        },
+        {
+          "client_id": "673251307952-bttek5faq3so54hg6kqfi3pcrp87nb0s.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDYVjbed4LNgZ1uQI-OiAoONhYslgAxf3o"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "673251307952-bttek5faq3so54hg6kqfi3pcrp87nb0s.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
