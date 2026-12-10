@@ -24,6 +24,14 @@
 		<string>????</string>
 		<key>CFBundleVersion</key>
 		<string>$(FLUTTER_BUILD_NUMBER)</string>
+		<key>NSMicrophoneUsageDescription</key>
+		<string>খরচের বিবরণ কণ্ঠে লিখতে মাইক্রোফোন ব্যবহার করা হয়।</string>
+		<key>NSSpeechRecognitionUsageDescription</key>
+		<string>আপনার বলা খরচের বিবরণ লেখায় রূপান্তর করতে speech recognition ব্যবহার করা হয়।</string>
+		<key>NSPhotoLibraryUsageDescription</key>
+		<string>রসিদ থেকে খরচের তথ্য পড়তে একটি ছবি বেছে নিতে ফটো লাইব্রেরি ব্যবহার করা হয়।</string>
+		<key>NSCameraUsageDescription</key>
+		<string>রসিদের ছবি তুলে খরচের তথ্য পড়তে ক্যামেরা ব্যবহার করা হয়।</string>
 		<key>LSRequiresIPhoneOS</key>
 		<true/>
 		<key>UIApplicationSceneManifest</key>

@@ -17,22 +17,18 @@ android {
         minSdk = flutter.minSdkVersion 
         
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 8
+        versionName = "1.0.7"
 
         // 🚨 পরিবর্তন ২: অনেক প্যাকেজ একসাথে ব্যবহারের জন্য MultiDex অন করা জরুরি
         multiDexEnabled = true
     }
 
-    ndkVersion = "28.2.13676358"
+    ndkVersion = flutter.ndkVersion
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = "17"
     }
 
     buildTypes {
@@ -41,6 +37,12 @@ android {
             isShrinkResources = false
             signingConfig = signingConfigs.getByName("debug")
         }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
     }
 }
 

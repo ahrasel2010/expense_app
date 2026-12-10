@@ -1,0 +1,151 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isGroupOwner(groupId) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/groups/$(groupId))
+        && get(/databases/$(database)/documents/groups/$(groupId)).data.userId == request.auth.uid;
+    }
+
+    function isGroupMember(groupId) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/groups/$(groupId))
+        && get(/databases/$(database)/documents/groups/$(groupId)).data.keys().hasAny(['members'])
+        && get(/databases/$(database)/documents/groups/$(groupId)).data.members is list
+        && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.members;
+    }
+
+    function canAccessGroup(groupId) {
+      return isGroupOwner(groupId) || isGroupMember(groupId);
+    }
+
+    function validGroupCreate() {
+      return request.resource.data.keys().hasAll(['name', 'total', 'userId'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.total is number
+        && request.resource.data.userId == request.auth.uid
+        && (!('members' in request.resource.data)
+          || (request.resource.data.members is list
+            && request.auth.uid in request.resource.data.members));
+    }
+
+    function validEntry(data) {
+      return data.keys().hasAll(['title', 'amount', 'isPayment', 'time', 'timestamp'])
+        && data.keys().hasOnly(['title', 'amount', 'isPayment', 'time', 'timestamp', 'updatedAt', 'isDeleted', 'deletedAt'])
+        && data.title is string
+        && data.title.size() > 0
+        && data.amount is number
+        && data.amount > 0
+        && data.isPayment is bool
+        && data.time is string
+        && data.timestamp is timestamp
+        && (!('isDeleted' in data) || data.isDeleted is bool)
+        && (!('deletedAt' in data) || data.deletedAt is timestamp)
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function validBudget(data) {
+      return data.keys().hasAll(['month', 'groupId', 'groupName', 'limit', 'updatedAt'])
+        && data.keys().hasOnly(['month', 'groupId', 'groupName', 'limit', 'updatedAt'])
+        && data.month is string
+        && data.groupId is string
+        && data.groupName is string
+        && data.limit is number
+        && data.limit > 0
+        && data.updatedAt is timestamp;
+    }
+
+    function validGoal(data) {
+      return data.keys().hasAll(['name', 'targetAmount', 'savedAmount', 'targetDate', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'targetAmount', 'savedAmount', 'targetDate', 'updatedAt'])
+        && data.name is string
+        && data.name.size() > 0
+        && data.targetAmount is number
+        && data.targetAmount > 0
+        && data.savedAmount is number
+        && data.savedAmount >= 0
+        && data.targetDate is string
+        && data.updatedAt is timestamp;
+    }
+
+    function validRecurring(data) {
+      return data.keys().hasAll(['title', 'amount', 'isPayment', 'groupId', 'groupName', 'dueDate', 'interval', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'amount', 'isPayment', 'groupId', 'groupName', 'dueDate', 'interval', 'updatedAt'])
+        && data.title is string
+        && data.title.size() > 0
+        && data.amount is number
+        && data.amount > 0
+        && data.isPayment is bool
+        && data.groupId is string
+        && data.groupName is string
+        && data.dueDate is timestamp
+        && data.interval in ['weekly', 'monthly']
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId}/budgets/{budgetId} {
+      allow read, delete: if signedIn() && request.auth.uid == userId;
+      allow create, update: if signedIn()
+        && request.auth.uid == userId
+        && validBudget(request.resource.data);
+    }
+
+    match /users/{userId}/goals/{goalId} {
+      allow read, delete: if signedIn() && request.auth.uid == userId;
+      allow create, update: if signedIn()
+        && request.auth.uid == userId
+        && validGoal(request.resource.data);
+    }
+
+    match /users/{userId}/recurring/{recurringId} {
+      allow read, delete: if signedIn() && request.auth.uid == userId;
+      allow create, update: if signedIn()
+        && request.auth.uid == userId
+        && validRecurring(request.resource.data);
+    }
+
+    match /groups/{groupId} {
+      allow create: if signedIn() && validGroupCreate();
+      allow read: if signedIn()
+        && (resource.data.userId == request.auth.uid
+          || (resource.data.keys().hasAny(['members'])
+            && resource.data.members is list
+            && request.auth.uid in resource.data.members));
+      allow update: if signedIn()
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.total is number
+        && (!('members' in request.resource.data) || request.resource.data.members is list)
+        && (!('isArchived' in request.resource.data) || request.resource.data.isArchived is bool)
+        && (!('currencyCode' in request.resource.data) || request.resource.data.currencyCode is string)
+        && (!('updatedAt' in request.resource.data) || request.resource.data.updatedAt is timestamp)
+        && (
+          (isGroupOwner(groupId)
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['name', 'total', 'members', 'isArchived', 'currencyCode', 'updatedAt']))
+          || (isGroupMember(groupId)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['total']))
+        );
+      // Keep delete permission for older installed app versions. The updated app archives groups.
+      allow delete: if signedIn() && resource.data.userId == request.auth.uid;
+
+      match /entries/{entryId} {
+        allow read: if canAccessGroup(groupId);
+        allow create: if canAccessGroup(groupId) && validEntry(request.resource.data);
+        allow update: if canAccessGroup(groupId)
+          && validEntry(request.resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['title', 'amount', 'isPayment', 'updatedAt', 'isDeleted', 'deletedAt']);
+        // Keep delete permission for older installed app versions. The updated app soft-deletes entries.
+        allow delete: if canAccessGroup(groupId);
+      }
+    }
+  }
+}

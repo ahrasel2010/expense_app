@@ -1,7 +1,7 @@
 name: expense_app
 description: "A new Flutter project for Expense Pro - Final Master Version."
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.0.7+8
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -12,9 +12,9 @@ dependencies:
   cupertino_icons: ^1.0.8
   
   # Firebase & Auth
-  firebase_core: ^3.10.1
-  firebase_auth: ^5.4.4
-  cloud_firestore: ^5.6.2
+  firebase_core: ^5.2.0
+  firebase_auth: ^7.1.0
+  cloud_firestore: ^7.2.0
   google_sign_in: ^6.3.0
   
   # Storage & Utilities
@@ -33,6 +33,9 @@ dependencies:
   image_picker: ^1.0.7      
   local_auth: ^2.1.6
   permission_handler: ^11.3.1
+  file_selector: ^1.0.3
+  share_plus: ^13.3.1
+  tesseract_ocr: 0.6.0
 
 dev_dependencies:
   flutter_test:
@@ -47,6 +50,8 @@ flutter:
   # ইমেজগুলো অ্যাপে দেখানোর জন্য এই অংশটি অবশ্যই আন-কমেন্ট থাকতে হবে
   assets:
     - assets/images/logo.png
+    - assets/tessdata_config.json
+    - assets/tessdata/
 
 # লোগো কনফিগারেশন
 flutter_launcher_icons:
