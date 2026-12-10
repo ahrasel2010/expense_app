@@ -2912,9 +2912,11 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
   String _selectedCategory = 'অন্যান্য';
   DateTime? _receiptDate;
   List<String> lastDeletedEntryIds = [];
+  Timer? _deleteUndoTimer;
 
   @override
   void dispose() {
+    _deleteUndoTimer?.cancel();
     _title.dispose();
     _amt.dispose();
     _merchant.dispose();
@@ -3272,11 +3274,17 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
         selectedEntries.clear();
         isSelectionMode = false;
       });
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      _deleteUndoTimer?.cancel();
+      final undoSnackBar = ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text('${deletedIds.length}টি এন্ট্রি মুছে ফেলা হয়েছে'),
         action: SnackBarAction(label: 'Undo', onPressed: _undoDelete),
         duration: const Duration(seconds: 5),
       ));
+      _deleteUndoTimer = Timer(const Duration(seconds: 5), () {
+        if (!mounted) return;
+        undoSnackBar.close();
+        lastDeletedEntryIds = [];
+      });
     } catch (e) {
       if (mounted)
         ScaffoldMessenger.of(context)
@@ -3287,6 +3295,8 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
   }
 
   Future<void> _undoDelete() async {
+    _deleteUndoTimer?.cancel();
+    _deleteUndoTimer = null;
     final ids = lastDeletedEntryIds;
     if (ids.isEmpty || ids.length > 200 || isWriting) return;
     lastDeletedEntryIds = [];
