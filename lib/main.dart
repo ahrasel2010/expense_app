@@ -991,7 +991,20 @@ class _DashboardPageState extends State<DashboardPage> {
                           'name': name,
                           'total': 0,
                           'userId': user!.uid,
-                          'members': [user!.uid]
+                          'members': [user!.uid],
+                          'memberPermissions': {
+                            user!.uid: {
+                              'shortName':
+                                  user!.displayName?.trim().isNotEmpty == true
+                                      ? user!.displayName!
+                                          .trim()
+                                          .split(' ')
+                                          .first
+                                      : 'মালিক',
+                              'canAdd': true,
+                              'canDelete': true,
+                            }
+                          }
                         });
                         _trackQueuedWrite(write, context,
                             errorMessage: 'গ্রুপ sync করা যায়নি');
@@ -2400,7 +2413,16 @@ class _BackupRestorePageState extends State<BackupRestorePage> {
         'name': item['name'],
         'total': item['total'],
         'userId': user.uid,
-        'members': [user.uid]
+        'members': [user.uid],
+        'memberPermissions': {
+          user.uid: {
+            'shortName': user.displayName?.trim().isNotEmpty == true
+                ? user.displayName!.trim().split(' ').first
+                : 'মালিক',
+            'canAdd': true,
+            'canDelete': true,
+          }
+        }
       });
       writes++;
       commitIfFull();
@@ -2913,6 +2935,39 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
   DateTime? _receiptDate;
   List<String> lastDeletedEntryIds = [];
   Timer? _deleteUndoTimer;
+  bool _currentUserCanAdd = true;
+  bool _currentUserCanDelete = true;
+  bool _currentUserOwnsGroup = true;
+
+  bool _isGroupOwner(Map<String, dynamic> group) =>
+      group['userId'] == FirebaseAuth.instance.currentUser?.uid;
+
+  Map<String, dynamic> _permissionsFor(Map<String, dynamic> group, String uid) {
+    final raw = group['memberPermissions'];
+    if (raw is Map && raw[uid] is Map) {
+      return Map<String, dynamic>.from(raw[uid] as Map);
+    }
+    return const {};
+  }
+
+  bool _canAddToGroup(Map<String, dynamic> group) {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    return uid != null &&
+        (_isGroupOwner(group) || _permissionsFor(group, uid)['canAdd'] == true);
+  }
+
+  bool _canDeleteFromGroup(Map<String, dynamic> group) {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    return uid != null &&
+        (_isGroupOwner(group) ||
+            _permissionsFor(group, uid)['canDelete'] == true);
+  }
+
+  String _memberShortName(Map<String, dynamic> group, String? uid) {
+    if (uid == null || uid.isEmpty) return '';
+    final name = _permissionsFor(group, uid)['shortName'];
+    return name is String ? name.trim() : '';
+  }
 
   @override
   void dispose() {
@@ -3170,6 +3225,20 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
         ? groupRef.collection('entries').doc()
         : groupRef.collection('entries').doc(entryId);
     try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) throw StateError('আবার লগইন করুন');
+      final groupSnapshot =
+          await groupRef.get(const GetOptions(source: Source.cache));
+      final group = groupSnapshot.data();
+      if (!groupSnapshot.exists || group == null) {
+        throw StateError('গ্রুপটি এই ফোনে নেই; online হয়ে আবার চেষ্টা করুন');
+      }
+      if (entryId == null && !_canAddToGroup(group)) {
+        throw StateError('এই গ্রুপে এন্ট্রি যোগ করার অনুমতি নেই');
+      }
+      if (entryId != null && !_isGroupOwner(group)) {
+        throw StateError('শুধু গ্রুপের মালিক এন্ট্রি সম্পাদনা করতে পারবেন');
+      }
       final batch = FirebaseFirestore.instance.batch();
       var delta = isBill ? -amount : amount;
       if (entryId != null) {
@@ -3191,6 +3260,10 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
           'category': 'অন্যান্য',
           'time': DateFormat('dd-MM-yyyy hh:mm a').format(entryDate),
           'timestamp': FieldValue.serverTimestamp(),
+          'createdBy': user.uid,
+          'createdByName': _memberShortName(group, user.uid).isNotEmpty
+              ? _memberShortName(group, user.uid)
+              : (_isGroupOwner(group) ? 'মালিক' : 'সদস্য'),
         });
       }
       batch.update(
@@ -3222,6 +3295,16 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
     if (ids.length > 200) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
           content: Text('একবারে সর্বোচ্চ ২০০টি এন্ট্রি মুছতে পারবেন')));
+      return;
+    }
+    final groupSnapshot = await FirebaseFirestore.instance
+        .collection('groups')
+        .doc(widget.groupId)
+        .get(const GetOptions(source: Source.cache));
+    final group = groupSnapshot.data();
+    if (!groupSnapshot.exists || group == null || !_canDeleteFromGroup(group)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('এই গ্রুপে এন্ট্রি মুছতে আপনার অনুমতি নেই')));
       return;
     }
     final confirmed = await showDialog<bool>(
@@ -3349,76 +3432,150 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
         .whereType<String>()
         .toList();
     if (!members.contains(uid)) members.insert(0, uid);
-    final controller = TextEditingController();
+    final rawProfiles = data['memberPermissions'];
+    var profiles = <String, Map<String, dynamic>>{};
+    if (rawProfiles is Map) {
+      for (final item in rawProfiles.entries) {
+        if (item.value is Map) {
+          profiles[item.key.toString()] =
+              Map<String, dynamic>.from(item.value as Map);
+        }
+      }
+    }
+    final idController = TextEditingController();
+    final nameController = TextEditingController();
+    var grantAdd = false;
+    var grantDelete = false;
+
+    Future<void> saveProfiles() async {
+      final write = groupRef.update({'memberPermissions': profiles});
+      _trackQueuedWrite(write, context,
+          errorMessage: 'সদস্যের অনুমতি sync করা যায়নি');
+    }
+
     await showDialog<void>(
         context: context,
         builder: (dialogContext) => StatefulBuilder(
             builder: (dialogContext, setDialogState) => AlertDialog(
-                  title: const Text('শেয়ার করা সদস্য'),
+                  title: const Text('গ্রুপ শেয়ার ও অনুমতি'),
                   content: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 420),
-                    child: Column(mainAxisSize: MainAxisSize.min, children: [
-                      TextField(
-                          controller: controller,
-                          decoration: const InputDecoration(
-                              labelText: 'সদস্যের User ID')),
-                      const SizedBox(height: 12),
-                      ConstrainedBox(
-                          constraints: const BoxConstraints(maxHeight: 260),
-                          child: ListView(
-                              shrinkWrap: true,
-                              children: members
-                                  .map((member) => ListTile(
-                                        dense: true,
-                                        title: Text(member == uid
-                                            ? '$member (আপনি)'
-                                            : member),
-                                        trailing: member == uid
-                                            ? null
-                                            : IconButton(
-                                                icon: const Icon(Icons
-                                                    .remove_circle_outline),
-                                                tooltip: 'সদস্য সরান',
-                                                onPressed: () async {
-                                                  final confirmed =
-                                                      await _confirmDelete(
-                                                    context,
-                                                    title: 'সদস্য সরাবেন?',
-                                                    message:
-                                                        'এই সদস্য আর গ্রুপের হিসাব দেখতে বা যোগ করতে পারবেন না।',
-                                                    confirmLabel: 'সরান',
-                                                  );
-                                                  if (!confirmed ||
-                                                      !dialogContext.mounted) {
-                                                    return;
-                                                  }
-                                                  final updated = members
-                                                      .where((item) =>
-                                                          item != member)
-                                                      .toList();
-                                                  try {
-                                                    final write = groupRef
-                                                        .update({
-                                                      'members': updated
-                                                    });
-                                                    _trackQueuedWrite(
-                                                        write, context,
-                                                        errorMessage:
-                                                            'সদস্য সরানো sync করা যায়নি');
-                                                    setDialogState(() =>
-                                                        members = updated);
-                                                  } catch (e) {
-                                                    if (context.mounted)
-                                                      ScaffoldMessenger.of(
-                                                              context)
-                                                          .showSnackBar(SnackBar(
-                                                              content: Text(
-                                                                  'সদস্য সরানো যায়নি: $e')));
-                                                  }
-                                                }),
-                                      ))
-                                  .toList())),
-                    ]),
+                    constraints: const BoxConstraints(maxWidth: 440),
+                    child: SingleChildScrollView(
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        TextField(
+                            controller: idController,
+                            decoration: const InputDecoration(
+                                labelText: 'সদস্যের User ID')),
+                        TextField(
+                            controller: nameController,
+                            decoration: const InputDecoration(
+                                labelText: 'সদস্যের সংক্ষিপ্ত নাম')),
+                        CheckboxListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('এন্ট্রি যোগ করতে পারবে'),
+                          value: grantAdd,
+                          onChanged: (value) =>
+                              setDialogState(() => grantAdd = value ?? false),
+                        ),
+                        CheckboxListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('এন্ট্রি মুছতে পারবে'),
+                          value: grantDelete,
+                          onChanged: (value) => setDialogState(
+                              () => grantDelete = value ?? false),
+                        ),
+                        const Divider(),
+                        Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text('সদস্যরা',
+                                style: Theme.of(context).textTheme.titleSmall)),
+                        ...members.map((member) {
+                          final profile = profiles[member] ?? {};
+                          final name = profile['shortName'] as String?;
+                          return ExpansionTile(
+                            tilePadding: EdgeInsets.zero,
+                            title: Text(member == uid
+                                ? '${(name?.isNotEmpty == true) ? name : 'মালিক'} (আপনি)'
+                                : (name?.isNotEmpty == true
+                                    ? name!
+                                    : 'নাম সেট করা নেই')),
+                            subtitle: Text(member == uid
+                                ? 'মালিক • সব অনুমতি'
+                                : 'যোগ: ${profile['canAdd'] == true ? 'হ্যাঁ' : 'না'} • মুছতে: ${profile['canDelete'] == true ? 'হ্যাঁ' : 'না'}'),
+                            children: member == uid
+                                ? []
+                                : [
+                                    SwitchListTile(
+                                      title:
+                                          const Text('এন্ট্রি যোগ করতে পারবে'),
+                                      value: profile['canAdd'] == true,
+                                      onChanged: (value) async {
+                                        final updated =
+                                            Map<String, dynamic>.from(profile);
+                                        updated['canAdd'] = value;
+                                        profiles[member] = updated;
+                                        setDialogState(() {});
+                                        try {
+                                          await saveProfiles();
+                                        } catch (_) {}
+                                      },
+                                    ),
+                                    SwitchListTile(
+                                      title: const Text('এন্ট্রি মুছতে পারবে'),
+                                      value: profile['canDelete'] == true,
+                                      onChanged: (value) async {
+                                        final updated =
+                                            Map<String, dynamic>.from(profile);
+                                        updated['canDelete'] = value;
+                                        profiles[member] = updated;
+                                        setDialogState(() {});
+                                        try {
+                                          await saveProfiles();
+                                        } catch (_) {}
+                                      },
+                                    ),
+                                    TextButton.icon(
+                                      onPressed: () async {
+                                        final confirmed = await _confirmDelete(
+                                          context,
+                                          title: 'সদস্য সরাবেন?',
+                                          message:
+                                              'এই সদস্য আর গ্রুপের হিসাব দেখতে বা যোগ করতে পারবেন না।',
+                                          confirmLabel: 'সরান',
+                                        );
+                                        if (!confirmed ||
+                                            !dialogContext.mounted) return;
+                                        final updatedMembers = members
+                                            .where((item) => item != member)
+                                            .toList();
+                                        profiles.remove(member);
+                                        try {
+                                          final write = groupRef.update({
+                                            'members': updatedMembers,
+                                            'memberPermissions': profiles,
+                                          });
+                                          _trackQueuedWrite(write, context,
+                                              errorMessage:
+                                                  'সদস্য সরানো sync করা যায়নি');
+                                          setDialogState(
+                                              () => members = updatedMembers);
+                                        } catch (e) {
+                                          if (context.mounted) {
+                                            ScaffoldMessenger.of(context)
+                                                .showSnackBar(SnackBar(
+                                                    content: Text(
+                                                        'সদস্য সরানো যায়নি: $e')));
+                                          }
+                                        }
+                                      },
+                                      icon: const Icon(Icons.person_remove),
+                                      label: const Text('সদস্য সরান'),
+                                    ),
+                                  ],
+                          );
+                        }),
+                      ]),
+                    ),
                   ),
                   actions: [
                     TextButton(
@@ -3426,11 +3583,15 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
                         child: const Text('বন্ধ করুন')),
                     FilledButton(
                         onPressed: () async {
-                          final memberId = controller.text.trim();
-                          if (memberId.isEmpty || memberId.contains('/')) {
+                          final memberId = idController.text.trim();
+                          final shortName = nameController.text.trim();
+                          if (memberId.isEmpty ||
+                              memberId.contains('/') ||
+                              shortName.isEmpty) {
                             ScaffoldMessenger.of(context).showSnackBar(
                                 const SnackBar(
-                                    content: Text('সঠিক User ID লিখুন')));
+                                    content: Text(
+                                        'সদস্যের User ID ও সংক্ষিপ্ত নাম দিন')));
                             return;
                           }
                           if (members.contains(memberId)) {
@@ -3440,16 +3601,28 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
                                         Text('এই সদস্য আগে থেকেই যুক্ত আছেন')));
                             return;
                           }
-                          final updated = [...members, memberId];
+                          final updatedMembers = [...members, memberId];
+                          profiles[memberId] = {
+                            'shortName': shortName,
+                            'canAdd': grantAdd,
+                            'canDelete': grantDelete,
+                          };
                           try {
-                            final write = groupRef.update({'members': updated});
+                            final write = groupRef.update({
+                              'members': updatedMembers,
+                              'memberPermissions': profiles,
+                            });
                             _trackQueuedWrite(write, context,
                                 errorMessage: 'সদস্য যোগ sync করা যায়নি');
                             setDialogState(() {
-                              members = updated;
-                              controller.clear();
+                              members = updatedMembers;
+                              idController.clear();
+                              nameController.clear();
+                              grantAdd = false;
+                              grantDelete = false;
                             });
                           } catch (e) {
+                            profiles.remove(memberId);
                             if (context.mounted)
                               ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(
@@ -3457,9 +3630,12 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
                                           Text('সদস্য যোগ করা যায়নি: $e')));
                           }
                         },
-                        child: const Text('যোগ করুন')),
+                        child: const Text('সদস্য যোগ করুন')),
                   ],
-                ))).whenComplete(controller.dispose);
+                ))).whenComplete(() {
+      idController.dispose();
+      nameController.dispose();
+    });
   }
 
   Future<void> _listenVoice({bool holdToTalk = false}) async {
@@ -3601,16 +3777,19 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
           iconTheme: IconThemeData(color: Colors.white),
           actions: isSelectionMode
               ? [
-                  IconButton(
-                      icon: Icon(Icons.delete),
-                      onPressed: _deleteSelectedEntries)
+                  if (_currentUserCanDelete)
+                    IconButton(
+                        icon: Icon(Icons.delete),
+                        onPressed: _deleteSelectedEntries)
                 ]
-              : [
-                  IconButton(
-                      tooltip: 'সদস্য ম্যানেজ করুন',
-                      icon: const Icon(Icons.group_add),
-                      onPressed: _manageMembers)
-                ],
+              : _currentUserOwnsGroup
+                  ? [
+                      IconButton(
+                          tooltip: 'সদস্য ম্যানেজ করুন',
+                          icon: const Icon(Icons.group_add),
+                          onPressed: _manageMembers)
+                    ]
+                  : [],
         ),
         body: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
           stream: FirebaseFirestore.instance
@@ -3622,6 +3801,10 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
               return Center(child: Text('গ্রুপ লোড করা যায়নি: ${snap.error}'));
             if (!snap.hasData || !snap.data!.exists)
               return const Center(child: CircularProgressIndicator());
+            final group = snap.data!.data() ?? <String, dynamic>{};
+            _currentUserOwnsGroup = _isGroupOwner(group);
+            _currentUserCanAdd = _canAddToGroup(group);
+            _currentUserCanDelete = _canDeleteFromGroup(group);
             return Column(
               children: [
                 Container(
@@ -3691,12 +3874,14 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
                               ],
                             ),
                             child: ListTile(
-                              onLongPress: () {
-                                setState(() {
-                                  isSelectionMode = true;
-                                  selectedEntries.add(e.id);
-                                });
-                              },
+                              onLongPress: _currentUserCanDelete
+                                  ? () {
+                                      setState(() {
+                                        isSelectionMode = true;
+                                        selectedEntries.add(e.id);
+                                      });
+                                    }
+                                  : null,
                               onTap: () {
                                 if (isSelectionMode) {
                                   setState(() {
@@ -3706,7 +3891,7 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
                                     if (selectedEntries.isEmpty)
                                       isSelectionMode = false;
                                   });
-                                } else {
+                                } else if (_currentUserOwnsGroup) {
                                   _showEntrySheet(
                                       entryId: e.id,
                                       title: e['title'],
@@ -3736,7 +3921,8 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
                               title: Text(e['title'],
                                   style:
                                       TextStyle(fontWeight: FontWeight.bold)),
-                              subtitle: Text(e['time'],
+                              subtitle: Text(
+                                  '${e['time']}${(e.data()['createdByName'] as String? ?? '').trim().isNotEmpty ? ' • ${e.data()['createdByName']}' : ''}',
                                   style: TextStyle(fontSize: 12)),
                               trailing: Text(
                                   "${isPay ? '-' : '+'} ৳ ${e['amount']}",
@@ -3757,10 +3943,12 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
         ),
         floatingActionButton: isSelectionMode
             ? null
-            : FloatingActionButton(
-                backgroundColor: _themeController.seedColor,
-                child: Icon(Icons.add, color: Colors.white),
-                onPressed: () => _showEntrySheet()),
+            : _currentUserCanAdd
+                ? FloatingActionButton(
+                    backgroundColor: _themeController.seedColor,
+                    child: Icon(Icons.add, color: Colors.white),
+                    onPressed: () => _showEntrySheet())
+                : null,
       ),
     );
   }
